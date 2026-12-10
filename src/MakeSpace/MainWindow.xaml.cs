@@ -35,7 +35,7 @@ public partial class MainWindow : Window
         ((CollectionViewSource)Resources["ItemsView"]).Source = _items;
 
         ProtectedText.Text = "Never touched: " + string.Join("  •  ",
-            _protected.Paths.Select(p => Path.GetFileName(p)).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase));
+            _protected.UserFolders.Select(p => Path.GetFileName(p)).Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase));
 
         AppendLog($"MakeSpace {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} — {DateTime.Now:g}");
         AppendLog("Protected folders (never touched):");
@@ -115,7 +115,8 @@ public partial class MainWindow : Window
         {
             var answer = MessageBox.Show(this,
                 $"These apps are open and lock their cache files:\n\n    {string.Join(", ", running)}\n\n" +
-                "Yes = close them now (browsers restore your tabs on next start)\n" +
+                "Yes = close them now. Save any open work first: browsers restore your tabs,\n" +
+                "but unsaved work in other apps may be lost.\n" +
                 "No = skip their caches this time",
                 "Close open apps?", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
             if (answer == MessageBoxResult.Cancel) return;
@@ -148,7 +149,17 @@ public partial class MainWindow : Window
                 SetStatus($"Cleaning {item.Name}…");
                 AppendLog(item.Name);
 
-                long freed = await Task.Run(() => engine.CleanAsync(item, ct), ct);
+                long freed;
+                try
+                {
+                    freed = await Task.Run(() => engine.CleanAsync(item, ct), ct);
+                }
+                catch (CleanupSkippedException skip)
+                {
+                    item.Status = "Skipped: " + skip.Message;
+                    AppendLog("  Skipped: " + skip.Message);
+                    continue;
+                }
                 freedTotal += freed;
 
                 long? remaining = await Task.Run(() => engine.Measure(item, ct), ct);

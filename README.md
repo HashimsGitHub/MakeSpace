@@ -13,10 +13,13 @@ It removes temporary files and caches that Windows and your apps rebuild on thei
 - **Windows 11 look.** Follows your light or dark mode and accent colour.
 - **Safe by design.**
   - Downloads, Desktop, Documents, Pictures, Music and Videos are protected at every level. Downloads is found even if you moved it to another drive or OneDrive.
+  - Outlook's opened-attachments folder (`Content.Outlook`) is protected, because edits saved to an attachment opened from classic Outlook exist only there.
   - Browser history, cookies, saved passwords and logins are kept. Only the caches are removed.
   - Junctions and symbolic links are never followed out of a cache folder.
   - Temp files newer than 1 day are kept by default, so installers that are running don't break.
   - Files that are in use are skipped, not forced.
+  - Windows Update downloads are skipped while updates are waiting for a restart.
+  - The optional Disk Cleanup step runs only an allow-list of safe options. It never runs Downloads, Recycle Bin, File History versions, driver packages or Windows rollback files.
   - `C:\Windows\Installer` and Windows rollback files (`Windows.old`) are left alone.
 - **Asks before closing open apps** whose caches are locked, such as browsers, Teams and Discord.
 - **Log of every action**, which you can save to a file.
@@ -28,7 +31,7 @@ It removes temporary files and caches that Windows and your apps rebuild on thei
 | Temporary files | Your Temp folder, `C:\Windows\Temp`, Microsoft Store app temp folders |
 | Windows | Windows Update downloads, Delivery Optimization cache, error reports, crash dumps, thumbnail and icon cache, legacy internet cache, Defender scan history (>30 days), old log archives, Recycle Bin*, DISM component cleanup, Disk Cleanup* |
 | Browsers | Chrome, Edge, Brave, Vivaldi, Opera, Firefox (cache only) |
-| Apps | Teams, Discord, Slack, VS Code, Spotify, WhatsApp, Zoom and OneDrive logs, GPU shader caches (DirectX, NVIDIA, AMD, Intel), npm, pip, Yarn and NuGet caches |
+| Apps | Teams, Discord, Slack, VS Code, Spotify, Zoom and OneDrive logs, GPU shader caches (DirectX, NVIDIA, AMD, Intel), npm, pip, Yarn and NuGet caches |
 
 \* Off by default. Tick them yourself if you want them.
 

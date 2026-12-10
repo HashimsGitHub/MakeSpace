@@ -108,7 +108,7 @@ public static class Catalog
             {
                 Id = "inetcache", Group = GroupWindows, IsSelected = true,
                 Name = "Internet cache (legacy)",
-                Description = "Old Internet Explorer / WinINet cache used by some apps.",
+                Description = "Old Internet Explorer / WinINet cache. Outlook's opened-attachments folder is kept.",
                 Targets = [new(L("Microsoft", "Windows", "INetCache"))],
             },
             new()
@@ -145,7 +145,7 @@ public static class Catalog
             {
                 Id = "disk-cleanup", Group = GroupWindows, IsSelected = false, Kind = ItemKind.DiskCleanup,
                 Name = "Windows Disk Cleanup (extra)",
-                Description = "Runs cleanmgr with every option except Downloads and Windows rollback files.",
+                Description = "Runs Windows' own cleaner with only its safe options (never Downloads, Recycle Bin, File History, drivers or rollback files).",
             },
         };
 
@@ -254,12 +254,6 @@ public static class Catalog
             Id = "spotify", Group = GroupApps, IsSelected = true, Name = "Spotify",
             Description = "Streaming cache. Downloaded songs are kept.", LockingProcesses = ["Spotify"],
             Targets = [new(L("Spotify", "Data"))],
-        });
-        items.Add(new()
-        {
-            Id = "whatsapp", Group = GroupApps, IsSelected = true, Name = "WhatsApp (Store app)",
-            Description = "Local cache. Chats are not affected.", LockingProcesses = ["WhatsApp", "WhatsApp.Root"],
-            Targets = [new(L("Packages", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm", "LocalCache"))],
         });
         items.Add(new()
         {

@@ -4,6 +4,9 @@ using Microsoft.Win32;
 
 namespace MakeSpace.Core;
 
+/// <summary>Thrown when an item is deliberately not cleaned; the message says why.</summary>
+public sealed class CleanupSkippedException(string reason) : Exception(reason);
+
 /// <summary>Measures and cleans <see cref="CleanupItem"/>s. UI-agnostic and thread-safe per call.</summary>
 public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<string>? log = null)
 {
@@ -49,6 +52,9 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
                 return DeleteTargets(item, ct);
 
             case ItemKind.WindowsUpdate:
+                // Downloaded updates may still be needed to finish installing after the restart.
+                if (IsRestartPending())
+                    throw new CleanupSkippedException("Windows has updates waiting for a restart. Restart, then clean again.");
                 foreach (var s in UpdateServices) await RunAsync("net.exe", $"stop {s} /y", ct, quiet: true);
                 try { return DeleteTargets(item, ct); }
                 finally
@@ -232,15 +238,42 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
 
     // ===================================================================================== Disk Cleanup
 
+    /// <summary>
+    /// Disk Cleanup handlers that only remove data Windows can recreate. Everything else stays OFF, including:
+    /// Downloads, Recycle Bin, "User file versions" (File History backups), "Device Driver Packages"
+    /// (removes driver rollback), "Language Pack", "Temporary Sync Files" (Offline Files),
+    /// "Internet Cache Files" (contains Outlook's opened attachments), and Windows upgrade rollback files.
+    /// An allow-list means a handler added by a future Windows update is never run by surprise.
+    /// </summary>
+    private static readonly string[] SafeDiskCleanupHandlers =
+    [
+        "Active Setup Temp Folders",
+        "BranchCache",
+        "D3D Shader Cache",
+        "Delivery Optimization Files",
+        "Diagnostic Data Viewer database files",
+        "Downloaded Program Files",
+        "Feedback Hub Archive log files",
+        "Old ChkDsk Files",
+        "RetailDemo Offline Content",
+        "Setup Log Files",
+        "System error memory dump files",
+        "System error minidump files",
+        "Temporary Files",
+        "Temporary Setup Files",
+        "Thumbnail Cache",
+        "Update Cleanup",
+        "Upgrade Discarded Files",
+        "Windows Error Reporting Files",
+    ];
+
     private async Task RunDiskCleanupAsync(CancellationToken ct)
     {
         const string root = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches";
         const string flag = "StateFlags0099";
-        // Never run: Downloads folder, and files needed to roll back a Windows upgrade.
-        string[] exclude = ["DownloadsFolder", "Previous Installations", "Windows Upgrade Log Files", "Windows ESD installation files"];
 
         using var key = Registry.LocalMachine.OpenSubKey(root, writable: false);
-        if (key is null) { Log("  Disk Cleanup handlers not found - skipped."); return; }
+        if (key is null) throw new CleanupSkippedException("Disk Cleanup is not available on this PC.");
         string[] handlers = key.GetSubKeyNames();
 
         void SetFlags(bool enable)
@@ -251,8 +284,10 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
                 {
                     using var hk = Registry.LocalMachine.OpenSubKey($@"{root}\{h}", writable: true);
                     if (hk is null) continue;
-                    if (enable) hk.SetValue(flag, exclude.Contains(h, StringComparer.OrdinalIgnoreCase) ? 0 : 2, RegistryValueKind.DWord);
-                    else hk.DeleteValue(flag, throwOnMissingValue: false);
+                    if (enable)
+                        hk.SetValue(flag, SafeDiskCleanupHandlers.Contains(h, StringComparer.OrdinalIgnoreCase) ? 2 : 0, RegistryValueKind.DWord);
+                    else
+                        hk.DeleteValue(flag, throwOnMissingValue: false);
                 }
                 catch { /* some handlers are protected */ }
             }
@@ -261,7 +296,7 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
         try
         {
             SetFlags(true);
-            Log("  Running Windows Disk Cleanup (Downloads option is OFF)...");
+            Log("  Running Windows Disk Cleanup (safe options only)...");
             await RunAsync("cleanmgr.exe", "/sagerun:99", ct);
             Log("  Disk Cleanup finished.");
         }
@@ -269,6 +304,26 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
         {
             SetFlags(false); // leave the normal Disk Cleanup UI untouched
         }
+    }
+
+    /// <summary>True when Windows is waiting for a restart to finish installing updates.</summary>
+    public static bool IsRestartPending()
+    {
+        string[] keys =
+        [
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+        ];
+        foreach (var k in keys)
+        {
+            try
+            {
+                using var rk = Registry.LocalMachine.OpenSubKey(k);
+                if (rk is not null) return true;
+            }
+            catch { /* ignore */ }
+        }
+        return false;
     }
 
     // ===================================================================================== Helpers

@@ -12,7 +12,7 @@
       - App caches (Teams, Discord, VS Code, Slack, Spotify, GPU shader caches, npm/pip)
       - Windows component store cleanup (DISM, keeps uninstall ability for current updates)
       - Recycle Bin (asks first)
-      - Optionally Disk Cleanup (cleanmgr) with the "Downloads" option forced OFF
+      - Optionally Disk Cleanup (cleanmgr) with only its safe options
 
     Your Downloads, Documents, Desktop, Pictures, app settings and saved logins are not touched.
 
@@ -26,7 +26,8 @@
     Don't clear browser caches.
 
 .PARAMETER RunDiskCleanup
-    Also run Windows Disk Cleanup (cleanmgr) silently with every option except Downloads.
+    Also run Windows Disk Cleanup (cleanmgr) silently with only its safe options (never Downloads,
+    Recycle Bin, File History versions, driver packages or Windows rollback files).
 
 .PARAMETER UserProfilePath
     Profile to clean (default: the current user's profile).
@@ -66,6 +67,16 @@ try {
 foreach ($f in 'Desktop','MyDocuments','MyPictures','MyMusic','MyVideos') {
     $p = [Environment]::GetFolderPath($f); if ($p) { $Protected.Add($p) }
 }
+# Classic Outlook opens attachments from this folder; edits saved there exist nowhere else.
+$Protected.Add((Join-Path $UserProfilePath 'AppData\Local\Microsoft\Windows\INetCache\Content.Outlook'))
+foreach ($ver in '16.0','15.0','14.0') {
+    foreach ($root in 'HKCU:\Software\Microsoft\Office', 'HKCU:\Software\Policies\Microsoft\Office') {
+        try {
+            $v = (Get-ItemProperty "$root\$ver\Outlook\Security" -ErrorAction Stop).OutlookSecureTempFolder
+            if ($v) { $Protected.Add([Environment]::ExpandEnvironmentVariables($v)) }
+        } catch {}
+    }
+}
 $Protected = $Protected | ForEach-Object { $_.TrimEnd('\') } | Sort-Object -Unique
 
 function Test-Protected([string]$path) {
@@ -80,10 +91,32 @@ function Test-Protected([string]$path) {
 # ---------------------------------------------------------------------------
 $script:Results = [System.Collections.Generic.List[object]]::new()
 
+# Walks a folder WITHOUT following junctions or symbolic links. (Windows PowerShell 5.1's
+# Get-ChildItem -Recurse does follow them, which could lead a cleanup outside the cache folder.)
+function Get-SafeItems {
+    param([string]$Root, [string]$Filter = '*', [switch]$Directories)
+    try { $rootInfo = [System.IO.DirectoryInfo]::new($Root) } catch { return }
+    if (-not $rootInfo.Exists) { return }
+    if ($rootInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    $stack = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
+    $stack.Push($rootInfo)
+    while ($stack.Count -gt 0) {
+        $d = $stack.Pop()
+        try { $entries = $d.GetFileSystemInfos() } catch { continue }
+        foreach ($e in $entries) {
+            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }   # never follow links
+            if ($e -is [System.IO.DirectoryInfo]) {
+                $stack.Push($e)
+                if ($Directories) { $e }
+            } elseif (-not $Directories -and $e.Name -like $Filter) {
+                $e
+            }
+        }
+    }
+}
+
 function Get-SizeBytes([string]$path) {
-    if (-not (Test-Path -LiteralPath $path)) { return 0 }
-    $s = (Get-ChildItem -LiteralPath $path -Recurse -Force -File -ErrorAction SilentlyContinue |
-          Measure-Object Length -Sum).Sum
+    $s = (Get-SafeItems -Root $path | Measure-Object Length -Sum).Sum
     if ($s) { [long]$s } else { 0 }
 }
 
@@ -107,8 +140,8 @@ function Clear-Target {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
 
         $cutoff = (Get-Date).AddDays(-$OlderThanDays)
-        $files = Get-ChildItem -LiteralPath $dir -Recurse -Force -File -Filter $Filter -ErrorAction SilentlyContinue |
-                 Where-Object { $_.LastWriteTime -lt $cutoff -and -not (Test-Protected $_.FullName) }
+        $files = @(Get-SafeItems -Root $dir -Filter $Filter |
+                 Where-Object { $_.LastWriteTime -lt $cutoff -and -not (Test-Protected $_.FullName) })
         $before = ($files | Measure-Object Length -Sum).Sum; if (-not $before) { $before = 0 }
 
         $freed = 0
@@ -119,10 +152,10 @@ function Clear-Target {
                 try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $f.Length } catch { }  # in-use files are skipped
             }
             # remove empty subfolders (deepest first), never the target folder itself
-            Get-ChildItem -LiteralPath $dir -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+            Get-SafeItems -Root $dir -Directories |
                 Sort-Object { $_.FullName.Length } -Descending |
-                Where-Object { -not (Test-Protected $_.FullName) -and -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } |
-                Remove-Item -Force -ErrorAction SilentlyContinue
+                Where-Object { -not (Test-Protected $_.FullName) } |
+                ForEach-Object { try { $_.Delete() } catch { } }   # Delete() without arguments only removes EMPTY folders
         }
         if ($freed -gt 0) {
             Write-Host ("  {0,-38} {1,10}   {2}" -f $Label, (Format-Size $freed), $dir)
@@ -150,13 +183,18 @@ Clear-Target 'Windows temp'            (Join-Path $env:windir 'Temp')         -O
 # ---------------------------------------------------------------------------
 Write-Section "Windows caches and logs"
 # ---------------------------------------------------------------------------
-# Windows Update downloads - stop services first so files aren't locked
-if (-not $DryRun) {
-    $svc = 'wuauserv','bits','dosvc'
-    $svc | ForEach-Object { Stop-Service $_ -Force -ErrorAction SilentlyContinue }
+# Windows Update downloads - skipped while updates are waiting for a restart (they may still be needed)
+$restartPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+                  (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+if ($restartPending) {
+    Write-Host "  Windows Update downloads: SKIPPED - updates are waiting for a restart. Restart, then run again." -ForegroundColor Yellow
+} else {
+    if (-not $DryRun) {
+        'wuauserv','bits','dosvc' | ForEach-Object { Stop-Service $_ -Force -ErrorAction SilentlyContinue }
+    }
+    Clear-Target 'Windows Update downloads'  (Join-Path $env:windir 'SoftwareDistribution\Download')
+    if (-not $DryRun) { 'wuauserv','bits','dosvc' | ForEach-Object { Start-Service $_ -ErrorAction SilentlyContinue } }
 }
-Clear-Target 'Windows Update downloads'  (Join-Path $env:windir 'SoftwareDistribution\Download')
-if (-not $DryRun) { 'wuauserv','bits','dosvc' | ForEach-Object { Start-Service $_ -ErrorAction SilentlyContinue } }
 
 # Delivery Optimization (update sharing cache)
 $doPath = Join-Path $env:windir 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'
@@ -249,7 +287,6 @@ $appCaches = [ordered]@{
     'VS Code logs'            = Join-Path $Roaming 'Code\logs'
     'Zoom logs'               = Join-Path $Roaming 'Zoom\logs'
     'Spotify cache'           = Join-Path $Local 'Spotify\Data'
-    'WhatsApp (Store) cache'  = Join-Path $Local 'Packages\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\LocalCache'
     'OneDrive logs'           = Join-Path $Local 'Microsoft\OneDrive\logs'
     'DirectX shader cache'    = Join-Path $Local 'D3DSCache'
     'NVIDIA DX cache'         = Join-Path $Local 'NVIDIA\DXCache'
@@ -304,13 +341,20 @@ if ($DryRun) {
 
 # ---------------------------------------------------------------------------
 if ($RunDiskCleanup) {
-    Write-Section "Windows Disk Cleanup (Downloads option forced OFF)"
+    Write-Section "Windows Disk Cleanup (safe options only)"
     $vc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
     $flag = 'StateFlags0099'
-    # Never clean these: Downloads folder, and Windows.old/upgrade files (needed to roll back a Windows update)
-    $exclude = 'DownloadsFolder','Previous Installations','Windows Upgrade Log Files','Windows ESD installation files'
+    # ALLOW-LIST: only these handlers run. Everything else stays off - including Downloads, Recycle Bin,
+    # "User file versions" (File History backups), "Device Driver Packages" (driver rollback),
+    # "Language Pack", "Temporary Sync Files", "Internet Cache Files" (holds Outlook's opened attachments)
+    # and Windows upgrade rollback files. New handlers added by future Windows updates are never run.
+    $safe = 'Active Setup Temp Folders','BranchCache','D3D Shader Cache','Delivery Optimization Files',
+            'Diagnostic Data Viewer database files','Downloaded Program Files','Feedback Hub Archive log files',
+            'Old ChkDsk Files','RetailDemo Offline Content','Setup Log Files','System error memory dump files',
+            'System error minidump files','Temporary Files','Temporary Setup Files','Thumbnail Cache',
+            'Update Cleanup','Upgrade Discarded Files','Windows Error Reporting Files'
     Get-ChildItem $vc | ForEach-Object {
-        $value = if ($exclude -contains $_.PSChildName) { 0 } else { 2 }
+        $value = if ($safe -contains $_.PSChildName) { 2 } else { 0 }
         Set-ItemProperty -Path $_.PSPath -Name $flag -Value $value -Type DWord -ErrorAction SilentlyContinue
     }
     if ($DryRun) {
