@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <AssemblyName>MakeSpace</AssemblyName>
+    <RootNamespace>MakeSpace</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+
+    <Version>1.0.0</Version>
+    <Product>MakeSpace</Product>
+    <Description>A lightweight Windows 11 Tool to remove junk files and frees up far more space as compared to any other tool out there - kudos to Claude</Description>
+    <Copyright>Copyright © 2026</Copyright>
+
+    <!-- Lets the project build from non-Windows machines too (CI, Linux dev boxes) -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- WPF0001: Windows 11 (Fluent) theme API is marked experimental -->
+    <NoWarn>$(NoWarn);WPF0001;SYSLIB1054</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+</Project>
