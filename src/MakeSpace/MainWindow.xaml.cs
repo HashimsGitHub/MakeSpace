@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        FitToScreen();
 
         _log = new Progress<string>(AppendLog); // created on the UI thread, so reports marshal back to it
         _systemDrive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\");
@@ -212,6 +213,27 @@ public partial class MainWindow : Window
     }
 
     // ============================================================================ UI helpers
+
+    /// <summary>
+    /// Shrinks the window to fit the screen's work area (screen minus taskbar), so the title bar
+    /// with minimize / maximize / close is never pushed off-screen on small or scaled displays.
+    /// </summary>
+    private void FitToScreen()
+    {
+        var work = SystemParameters.WorkArea; // in device-independent pixels, so display scaling is accounted for
+        const double margin = 24;
+        Width = Math.Min(Width, work.Width - margin);
+        Height = Math.Min(Height, work.Height - margin);
+        MinWidth = Math.Min(MinWidth, Width);
+        MinHeight = Math.Min(MinHeight, Height);
+
+        // Belt and braces: after the window is placed, pull it back inside the work area if needed.
+        Loaded += (_, _) =>
+        {
+            if (Top < work.Top) Top = work.Top;
+            if (Left < work.Left) Left = work.Left;
+        };
+    }
 
     private CleanupEngine CreateEngine()
     {
