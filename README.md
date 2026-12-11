@@ -5,6 +5,7 @@ A lightweight Windows 11 Tool to remove junk files and frees up far more space a
 It removes temporary files and caches that Windows and your apps rebuild on their own, and it **never touches your Downloads folder**.
 
 ![Windows 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4) ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4) ![x64 | ARM64](https://img.shields.io/badge/arch-x64%20%7C%20ARM64-555)
+<img width="1350" height="944" alt="image" src="https://github.com/user-attachments/assets/41747847-22aa-42eb-b486-0da0d11caf02" />
 
 ## Features
 
