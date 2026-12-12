@@ -11,6 +11,10 @@ It removes temporary files and caches that Windows and your apps rebuild on thei
 
 - **Scan first, then clean.** Shows how much each item will free before anything is deleted.
 - **Pick what to clean** with checkboxes, grouped into Temporary files, Windows, Browsers and Apps.
+- **Fast.** Scanning and cleaning work on many folders at once instead of one file at a time, so a
+  big Temp folder or browser cache clears in a fraction of the time. The work runs at below-normal
+  priority and streams rather than buffering, so the window stays responsive and the rest of your
+  PC keeps running normally while it works.
 - **Windows 11 look.** Follows your light or dark mode and accent colour.
 - **Safe by design.**
   - Downloads, Desktop, Documents, Pictures, Music and Videos are protected at every level. Downloads is found even if you moved it to another drive or OneDrive.
@@ -52,7 +56,7 @@ It's a single portable file, so there's nothing to install. Windows asks for adm
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-git clone https://github.com/<your-username>/MakeSpace.git
+git clone https://github.com/HashimsGitHub/MakeSpace.git
 cd MakeSpace
 
 # run it
@@ -91,15 +95,29 @@ src/MakeSpace/
   Core/
     Catalog.cs          every item and folder the app cleans (edit this to add more)
     CleanupEngine.cs    scanning, deleting, DISM / Disk Cleanup / Recycle Bin
+    ParallelWalker.cs   the parallel folder walk that scanning and deleting both run on
     ProtectedPaths.cs   folders that are never touched
     CleanupItem.cs      item model
-    NativeMethods.cs    Windows API calls (known folders, Recycle Bin)
+    NativeMethods.cs    Windows API calls (known folders, Recycle Bin, fast delete)
   MainWindow.xaml(.cs)  the UI
 scripts/
   Clean-JunkFiles.ps1   PowerShell version
 ```
 
 To add a new cache location, add an entry in `Core/Catalog.cs`. Paths can use `*` in any folder name, for example `...\Packages\*\TempState`.
+
+### How the cleaning is kept fast
+
+Deleting junk is slow because of waiting, not because of arithmetic: every file operation is a round
+trip through the Windows filesystem filter stack, where Defender and anything like it inspects it.
+A single thread spends nearly all its time blocked.
+
+`ParallelWalker.cs` runs a fixed, small set of threads over a shared queue of folders, so many of
+those round trips are in flight at once. Threads take work from the queue as they finish rather than
+being handed a fixed share, so one deep folder can't leave the others idle. They run at below-normal
+priority, which means the UI and every other app on the machine get the CPU ahead of the cleanup, and
+the queue holds folders rather than files, so memory stays flat no matter how many files are found.
+Files are deleted during the walk, so each folder is read once rather than three times.
 
 ## Disclaimer
 

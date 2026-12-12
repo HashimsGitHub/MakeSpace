@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
 
-    <Version>2.0.0</Version>
+    <Version>2.2.0</Version>
     <Product>MakeSpace</Product>
     <Description>A lightweight Windows 11 Tool to remove junk files and frees up far more space as compared to any other tool out there - kudos to Claude</Description>
     <Copyright>Copyright © 2026</Copyright>
