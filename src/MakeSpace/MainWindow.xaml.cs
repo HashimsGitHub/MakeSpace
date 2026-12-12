@@ -58,16 +58,15 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Run(() =>
+            foreach (var item in _items) item.Status = "Scanning…";
+
+            // One shared parallel walk for every item, rather than one item at a time.
+            var sizes = await Task.Run(() => engine.MeasureAll(_items, ct), ct);
+            foreach (var item in _items)
             {
-                foreach (var item in _items)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    item.Status = "Scanning…";
-                    item.SizeBytes = engine.Measure(item, ct);
-                    item.Status = "";
-                }
-            }, ct);
+                if (sizes.TryGetValue(item, out var size)) item.SizeBytes = size;
+                item.Status = "";
+            }
 
             long total = _items.Where(i => i.CanMeasure).Sum(i => i.SizeBytes ?? 0);
             AppendLog($"Scan complete: {Format.Size(total)} of junk found.");
@@ -149,10 +148,10 @@ public partial class MainWindow : Window
                 SetStatus($"Cleaning {item.Name}…");
                 AppendLog(item.Name);
 
-                long freed;
+                CleanResult result;
                 try
                 {
-                    freed = await Task.Run(() => engine.CleanAsync(item, ct), ct);
+                    result = await Task.Run(() => engine.CleanAsync(item, ct), ct);
                 }
                 catch (CleanupSkippedException skip)
                 {
@@ -160,12 +159,12 @@ public partial class MainWindow : Window
                     AppendLog("  Skipped: " + skip.Message);
                     continue;
                 }
-                freedTotal += freed;
+                freedTotal += result.Freed;
 
-                long? remaining = await Task.Run(() => engine.Measure(item, ct), ct);
-                item.SizeBytes = remaining;
+                // The clean usually already knows what it left behind, so only re-measure when it doesn't.
+                item.SizeBytes = result.Remaining ?? await Task.Run(() => engine.Measure(item, ct), ct);
                 item.Status = item.CanMeasure
-                    ? (freed > 0 ? $"Freed {Format.Size(freed)}" : "Nothing to remove")
+                    ? (result.Freed > 0 ? $"Freed {Format.Size(result.Freed)}" : "Nothing to remove")
                     : "Done";
             }
 
