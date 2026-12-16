@@ -24,6 +24,9 @@ It removes temporary files and caches that Windows and your apps rebuild on thei
   - Temp files newer than 1 day are kept by default, so installers that are running don't break.
   - Files that are in use are skipped, not forced.
   - Windows Update downloads are skipped while updates are waiting for a restart.
+  - DISM component cleanup runs alongside the file deletes rather than after them, and is skipped
+    entirely when DISM's own analysis reports nothing to reclaim (the usual case, because Windows
+    runs this cleanup itself during automatic maintenance).
   - The optional Disk Cleanup step runs only an allow-list of safe options. It never runs Downloads, Recycle Bin, File History versions, driver packages or Windows rollback files.
   - `C:\Windows\Installer` and Windows rollback files (`Windows.old`) are left alone.
 - **Asks before closing open apps** whose caches are locked, such as browsers, Teams and Discord.

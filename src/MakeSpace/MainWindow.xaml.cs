@@ -141,11 +141,10 @@ public partial class MainWindow : Window
 
         try
         {
-            foreach (var item in selected)
+            async Task<long> RunItemAsync(CleanupItem item)
             {
                 ct.ThrowIfCancellationRequested();
                 item.Status = "Cleaning…";
-                SetStatus($"Cleaning {item.Name}…");
                 AppendLog(item.Name);
 
                 CleanResult result;
@@ -157,15 +156,39 @@ public partial class MainWindow : Window
                 {
                     item.Status = "Skipped: " + skip.Message;
                     AppendLog("  Skipped: " + skip.Message);
-                    continue;
+                    return 0;
                 }
-                freedTotal += result.Freed;
 
                 // The clean usually already knows what it left behind, so only re-measure when it doesn't.
                 item.SizeBytes = result.Remaining ?? await Task.Run(() => engine.Measure(item, ct), ct);
                 item.Status = item.CanMeasure
                     ? (result.Freed > 0 ? $"Freed {Format.Size(result.Freed)}" : "Nothing to remove")
                     : "Done";
+                return result.Freed;
+            }
+
+            // DISM spends its minutes waiting on the servicing stack, not the disk, so it runs alongside the
+            // file deletes instead of adding to them. Disk Cleanup's "Update Cleanup" handler uses that same
+            // servicing stack, so it is the one item that waits for DISM to finish first.
+            var dism = selected.FirstOrDefault(i => i.Kind == ItemKind.ComponentStore);
+            Task<long>? dismTask = dism is null ? null : RunItemAsync(dism);
+
+            foreach (var item in selected.Where(i => i != dism))
+            {
+                if (item.Kind == ItemKind.DiskCleanup && dismTask is not null)
+                {
+                    SetStatus("Waiting for DISM before Disk Cleanup…");
+                    freedTotal += await dismTask;
+                    dismTask = null;
+                }
+                SetStatus($"Cleaning {item.Name}…");
+                freedTotal += await RunItemAsync(item);
+            }
+
+            if (dismTask is not null)
+            {
+                SetStatus($"Waiting for {dism!.Name}…");
+                freedTotal += await dismTask;
             }
 
             long freeAfter = SafeFreeSpace();

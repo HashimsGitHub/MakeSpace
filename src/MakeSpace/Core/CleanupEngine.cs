@@ -162,10 +162,29 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
             }
 
             case ItemKind.ComponentStore:
-                Log("  Running DISM component cleanup (this can take a while)...");
+            {
+                // StartComponentCleanup re-walks the whole store and takes 5–15 minutes even when there is
+                // nothing to reclaim, which is the usual case because Windows runs it itself during automatic
+                // maintenance. DISM's own analysis answers "is there anything to do?" in well under a minute,
+                // so ask that first. /English keeps the report parseable on non-English Windows.
+                Log("  DISM: checking whether the component store needs cleaning...");
+                string report = await RunAsync("Dism.exe", "/English /Online /Cleanup-Image /AnalyzeComponentStore", ct);
+                var analysis = ComponentStoreAnalysis.Parse(report);
+                if (analysis.CleanupRecommended == false)
+                {
+                    string when = analysis.LastCleanup is { } d ? $" (last cleaned {d})" : "";
+                    Log($"  DISM: component store is already clean{when}, nothing to remove.");
+                    return new CleanResult(0, null);
+                }
+
+                string why = analysis.ReclaimablePackages is int n and > 0
+                    ? $"{n} superseded package(s) to remove"
+                    : analysis.CleanupRecommended is null ? "could not read DISM's analysis, cleaning anyway" : "cleanup recommended";
+                Log($"  DISM: {why}. Running component cleanup (this can take a while)...");
                 await RunAsync("Dism.exe", "/Online /Cleanup-Image /StartComponentCleanup /Quiet /NoRestart", ct);
-                Log("  DISM finished.");
+                Log("  DISM: component cleanup finished.");
                 return new CleanResult(0, null);
+            }
 
             case ItemKind.DiskCleanup:
                 await RunDiskCleanupAsync(ct);
@@ -442,7 +461,8 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
 
     // ===================================================================================== Helpers
 
-    private async Task RunAsync(string exe, string args, CancellationToken ct, bool quiet = false)
+    /// <summary>Runs a system tool to completion and returns what it wrote to stdout (empty if it could not run).</summary>
+    private async Task<string> RunAsync(string exe, string args, CancellationToken ct, bool quiet = false)
     {
         string path = Path.Combine(Environment.SystemDirectory, exe);
         if (exe.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase))
@@ -458,19 +478,21 @@ public sealed class CleanupEngine(ProtectedPaths protectedPaths, IProgress<strin
         try
         {
             using var p = Process.Start(psi);
-            if (p is null) return;
+            if (p is null) return "";
             var stdout = p.StandardOutput.ReadToEndAsync(ct);
             var stderr = p.StandardError.ReadToEndAsync(ct);
             await p.WaitForExitAsync(ct);
             string err = (await stderr).Trim();
-            await stdout;
+            string output = await stdout;
             if (!quiet && p.ExitCode != 0)
                 Log($"  {exe} exited with code {p.ExitCode}{(err.Length > 0 ? ": " + err : "")}");
+            return output;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             if (!quiet) Log($"  Could not run {exe}: {ex.Message}");
+            return "";
         }
     }
 

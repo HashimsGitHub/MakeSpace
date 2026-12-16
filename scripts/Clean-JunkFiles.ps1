@@ -174,6 +174,26 @@ Write-Host "Profile: $UserProfilePath"
 Write-Host "Protected (never touched):"; $Protected | ForEach-Object { Write-Host "   $_" -ForegroundColor DarkGray }
 
 # ---------------------------------------------------------------------------
+# DISM component cleanup is started now and collected at the end. It spends its minutes waiting on the
+# servicing stack rather than the disk, so it overlaps with everything below instead of adding to it.
+# Its own analysis says in well under a minute whether there is anything to reclaim; the slow
+# StartComponentCleanup only runs when the answer is yes.
+# ---------------------------------------------------------------------------
+$dismJob = $null
+if (-not $DryRun) {
+    $dismJob = Start-Job -ScriptBlock {
+        $report = & Dism.exe /English /Online /Cleanup-Image /AnalyzeComponentStore 2>&1 | Out-String
+        if ($report -match 'Component Store Cleanup Recommended\s*:\s*No') {
+            $last = if ($report -match 'Date of Last Cleanup\s*:\s*(\S.*?)\s*$') { " (last cleaned $($Matches[1]))" } else { '' }
+            return "Component store is already clean$last, nothing to remove."
+        }
+        $why = if ($report -match 'Number of Reclaimable Packages\s*:\s*(\d+)') { "$($Matches[1]) superseded package(s)" } else { 'cleanup recommended' }
+        & Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet /NoRestart | Out-Null
+        "Removed $why (DISM exit code $LASTEXITCODE)."
+    }
+}
+
+# ---------------------------------------------------------------------------
 Write-Section "Temporary files"
 # ---------------------------------------------------------------------------
 Clear-Target 'User temp'               (Join-Path $Local 'Temp')              -OlderThanDays $MinAgeDays
@@ -332,11 +352,11 @@ if ($rbSize -gt 0) {
 Write-Section "Windows component store (old update files)"
 # ---------------------------------------------------------------------------
 if ($DryRun) {
-    Write-Host "  Would run: DISM /Online /Cleanup-Image /StartComponentCleanup"
+    Write-Host "  Would run: DISM /Online /Cleanup-Image /AnalyzeComponentStore, then /StartComponentCleanup if it reports anything to reclaim"
 } else {
-    Write-Host "  Running DISM component cleanup (can take 5-15 minutes)..."
-    Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet /NoRestart | Out-Null
-    Write-Host "  Done."
+    if ($dismJob.State -eq 'Running') { Write-Host "  Waiting for DISM to finish (started at the beginning, running in the background)..." }
+    $dismResult = Receive-Job -Job $dismJob -Wait -AutoRemoveJob
+    Write-Host "  $dismResult"
 }
 
 # ---------------------------------------------------------------------------

@@ -139,7 +139,7 @@ public static class Catalog
             {
                 Id = "component-store", Group = GroupWindows, IsSelected = true, Kind = ItemKind.ComponentStore,
                 Name = "Old Windows update components",
-                Description = "DISM component cleanup. Safe, but can take 5–15 minutes.",
+                Description = "DISM component cleanup. Runs alongside the other items and is skipped when DISM reports nothing to reclaim; otherwise 5–15 minutes.",
             },
             new()
             {
